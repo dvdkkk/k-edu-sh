@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { COURSE_SUMMARY } from '../data/bootcampData';
 import aiChipBg from '../assets/images/ai_chip_original_bg_1785136173674.jpg';
 import { ScrollReveal } from './ScrollReveal';
@@ -17,12 +17,118 @@ import {
   Zap
 } from 'lucide-react';
 
+const GOOGLE_SHEET_CSV_URL =
+  'https://docs.google.com/spreadsheets/d/1qGjGea8cKHfza8-TKSY7KCivIjKYZiRngCgSWeMZ2OA/export?format=csv&gid=0';
+const GOOGLE_SHEET_GVIZ_D8_URL =
+  'https://docs.google.com/spreadsheets/d/1qGjGea8cKHfza8-TKSY7KCivIjKYZiRngCgSWeMZ2OA/gviz/tq?tqx=out:csv&sheet=%EC%8B%9C%ED%8A%B81&range=D8';
+
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const nextChar = text[i + 1];
+
+    if (inQuotes) {
+      if (char === '"' && nextChar === '"') {
+        currentField += '"';
+        i++;
+      } else if (char === '"') {
+        inQuotes = false;
+      } else {
+        currentField += char;
+      }
+    } else {
+      if (char === '"') {
+        inQuotes = true;
+      } else if (char === ',') {
+        currentRow.push(currentField);
+        currentField = '';
+      } else if (char === '\r' && nextChar === '\n') {
+        currentRow.push(currentField);
+        rows.push(currentRow);
+        currentRow = [];
+        currentField = '';
+        i++;
+      } else if (char === '\n' || char === '\r') {
+        currentRow.push(currentField);
+        rows.push(currentRow);
+        currentRow = [];
+        currentField = '';
+      } else {
+        currentField += char;
+      }
+    }
+  }
+
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField);
+    rows.push(currentRow);
+  }
+
+  return rows;
+}
+
 interface HeroSectionProps {
   onOpenApplication: () => void;
   onOpenCalculator: () => void;
 }
 
 export const HeroSection: React.FC<HeroSectionProps> = ({ onOpenApplication, onOpenCalculator }) => {
+  const [liveDuration, setLiveDuration] = useState<string>(COURSE_SUMMARY.duration);
+
+  useEffect(() => {
+    let isCancelled = false;
+
+    const fetchScheduleFromSheet = async () => {
+      try {
+        const res = await fetch(GOOGLE_SHEET_CSV_URL, { cache: 'no-store' });
+        if (res.ok) {
+          const csvText = await res.text();
+          const rows = parseCsv(csvText);
+          const d8Value = rows[7]?.[3]?.trim();
+          if (!isCancelled && d8Value) {
+            setLiveDuration(d8Value);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to gviz range query if direct export fails
+      }
+
+      try {
+        const fallbackRes = await fetch(GOOGLE_SHEET_GVIZ_D8_URL, { cache: 'no-store' });
+        if (fallbackRes.ok) {
+          const csvText = await fallbackRes.text();
+          const rows = parseCsv(csvText);
+          const d8Value = rows[0]?.[0]?.trim();
+          if (!isCancelled && d8Value) {
+            setLiveDuration(d8Value);
+          }
+        }
+      } catch {
+        // Keep initial duration value on network failure
+      }
+    };
+
+    fetchScheduleFromSheet();
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        fetchScheduleFromSheet();
+      }
+    };
+
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      isCancelled = true;
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
+
   return (
     <section id="hero" className="relative pt-28 pb-16 md:pt-36 md:pb-24 overflow-hidden w-full max-w-full">
       {/* AI Chip Tech Background Image & Edge Blending */}
@@ -108,7 +214,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onOpenApplication, onO
                   </div>
                   <div>
                     <span className="text-xs font-medium text-gray-400 block">개강일정</span>
-                    <span className="text-sm font-bold text-white">{COURSE_SUMMARY.duration}</span>
+                    <span className="text-sm font-bold text-white block whitespace-pre-line">{liveDuration}</span>
                   </div>
                 </div>
 
